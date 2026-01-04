@@ -93,6 +93,10 @@ recovered/
 *.sparseimage
 *.sparsebundle
 
+# Test artifacts
+test_files/
+test_recovery.*
+
 # Jupyter notebooks
 .ipynb_checkpoints/
 
