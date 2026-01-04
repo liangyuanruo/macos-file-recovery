@@ -168,6 +168,60 @@ By default, the tool launches an interactive TUI after scanning:
 - **r**: Recover selected files
 - **q**: Quit without recovering
 
+## Testing the Tool
+
+Since this tool requires unencrypted volumes and most modern Macs have FileVault enabled, you can create a test disk image to verify it works:
+
+### Create Test Environment
+
+```bash
+# Run the test setup script
+./create_test_disk.sh
+```
+
+This creates:
+- An unencrypted 100MB HFS+ disk image
+- Sample test files (JPEG, PNG, PDF, TXT, ZIP)
+- Automatically mounts the disk image
+
+### Run Recovery Test
+
+```bash
+# 1. Mount the test disk (if not already mounted)
+hdiutil attach test_recovery.dmg
+
+# 2. Delete test files to simulate data loss
+rm /Volumes/TestRecovery/test.jpg
+rm /Volumes/TestRecovery/test.png
+rm /Volumes/TestRecovery/test.pdf
+
+# 3. Find the device path
+diskutil list | grep TestRecovery
+# Note the device (e.g., /dev/disk4s1)
+
+# 4. Check disk status (TRIM should be disabled)
+macos-recovery check-disk /dev/disk4s1
+
+# 5. Run recovery scan
+sudo macos-recovery scan --path /Volumes/TestRecovery --mode deep
+
+# 6. Select files in the interactive UI and recover them
+```
+
+### Cleanup Test Environment
+
+```bash
+# Remove all test artifacts
+./cleanup_test_disk.sh
+```
+
+This removes:
+- The disk image file
+- Test files directory
+- Optionally removes recovered files
+
+**Note**: The disk image is 100MB and unencrypted with TRIM disabled, making it ideal for testing file recovery.
+
 ## Important Limitations
 
 ### FileVault Encryption (CRITICAL)
