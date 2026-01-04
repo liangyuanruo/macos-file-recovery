@@ -2,9 +2,17 @@
 
 import json
 from pathlib import Path
-from typing import Dict, List, Optional, Set
+from typing import Dict, List, Optional, Set, Tuple, Any
 
 from src.utils.logger import logger
+
+# Try to import Aho-Corasick for optimized matching
+try:
+    import ahocorasick
+    AHOCORASICK_AVAILABLE = True
+except ImportError:
+    AHOCORASICK_AVAILABLE = False
+    logger.debug("pyahocorasick not available, using naive matching algorithm")
 
 
 class FileSignature:
@@ -133,6 +141,8 @@ class SignatureDatabase:
         """
         self.signatures: List[FileSignature] = []
         self.signatures_by_extension: Dict[str, List[FileSignature]] = {}
+        self._automaton: Optional[Any] = None  # Aho-Corasick automaton
+        self._header_to_signature: Dict[bytes, List[FileSignature]] = {}
 
         if signatures_file:
             self.load_signatures(signatures_file)
@@ -178,12 +188,59 @@ class SignatureDatabase:
 
             logger.info(f"Loaded {len(self.signatures)} file signatures from {file_path}")
 
+            # Build Aho-Corasick automaton for fast matching
+            self._build_automaton()
+
         except FileNotFoundError:
             logger.error(f"Signature file not found: {file_path}")
         except json.JSONDecodeError as e:
             logger.error(f"Invalid JSON in signature file: {e}")
         except Exception as e:
             logger.error(f"Error loading signatures: {e}")
+
+    def _build_automaton(self) -> None:
+        """
+        Build Aho-Corasick automaton for fast multi-pattern matching.
+
+        This creates an automaton that can find all signature headers in a single
+        pass through the data, dramatically improving performance.
+
+        Note: pyahocorasick requires string keys, so we use latin-1 encoding
+        which provides a 1:1 mapping between bytes and characters.
+        """
+        if not AHOCORASICK_AVAILABLE:
+            return
+
+        try:
+            self._automaton = ahocorasick.Automaton()
+            self._header_to_signature = {}
+
+            # First, build mapping from header bytes to all signatures with that header
+            # (multiple signatures can share the same header, e.g., ZIP, DOCX, XLSX)
+            for signature in self.signatures:
+                header = signature.header
+                if header not in self._header_to_signature:
+                    self._header_to_signature[header] = []
+                self._header_to_signature[header].append(signature)
+
+            # Add each unique header pattern to the automaton only once
+            # Convert bytes to string using latin-1 (1:1 byte-to-char mapping)
+            for header in self._header_to_signature.keys():
+                # Convert header bytes to string using latin-1 encoding
+                # This preserves all byte values 0-255 as characters
+                header_str = header.decode('latin-1')
+                # Store the header bytes as the value (we'll use it to look up signatures)
+                self._automaton.add_word(header_str, header)
+
+            # Finalize the automaton (required before use)
+            self._automaton.make_automaton()
+            logger.debug(
+                f"Built Aho-Corasick automaton with {len(self._header_to_signature)} unique headers"
+            )
+
+        except Exception as e:
+            logger.warning(f"Failed to build Aho-Corasick automaton: {e}. Using naive matching.")
+            self._automaton = None
 
     def get_signatures_for_extensions(self, extensions: Optional[List[str]]) -> List[FileSignature]:
         """
@@ -217,6 +274,9 @@ class SignatureDatabase:
         """
         Find all signature matches in a block of data.
 
+        Uses Aho-Corasick automaton for optimized matching if available,
+        otherwise falls back to naive O(n*m) algorithm.
+
         Args:
             data: Bytes to scan
             signatures: Optional list of signatures to check (defaults to all)
@@ -224,8 +284,77 @@ class SignatureDatabase:
         Returns:
             List of (offset, FileSignature) tuples for each match found
         """
-        matches: List[tuple] = []
         sigs_to_check = signatures if signatures is not None else self.signatures
+
+        # Use optimized Aho-Corasick if available and automaton is built
+        if self._automaton is not None and AHOCORASICK_AVAILABLE:
+            return self._find_matches_aho_corasick(data, sigs_to_check)
+
+        # Fallback to naive algorithm
+        return self._find_matches_naive(data, sigs_to_check)
+
+    def _find_matches_aho_corasick(
+        self, data: bytes, sigs_to_check: List[FileSignature]
+    ) -> List[Tuple[int, FileSignature]]:
+        """
+        Find matches using Aho-Corasick automaton.
+
+        This is O(n + m + z) where n is data size, m is total pattern length,
+        and z is number of matches. Much faster than naive O(n*m) approach.
+
+        Args:
+            data: Bytes to scan
+            sigs_to_check: List of signatures to check
+
+        Returns:
+            List of (offset, FileSignature) tuples
+        """
+        matches: List[Tuple[int, FileSignature]] = []
+        sig_set = set(sigs_to_check)
+
+        # Convert data bytes to string using latin-1 encoding for automaton
+        # latin-1 provides 1:1 mapping between bytes and characters
+        data_str = data.decode('latin-1')
+
+        # Single pass through data using automaton
+        # The automaton finds all header matches in one scan
+        for end_index, header_bytes in self._automaton.iter(data_str):  # type: ignore
+            # Calculate start position of the match
+            start_index = end_index - len(header_bytes) + 1
+
+            # Get all signatures that have this header (multiple can share same header)
+            signatures_with_header = self._header_to_signature.get(header_bytes, [])
+
+            # Check each signature that has this header
+            for signature in signatures_with_header:
+                # Only process if this signature is in our filter list
+                if signature not in sig_set:
+                    continue
+
+                # Verify full match (handles offset and secondary header requirements)
+                # This is necessary because Aho-Corasick only matches the header bytes,
+                # but we need to verify offset and secondary header constraints
+                if signature.matches_header(data, start_index):
+                    matches.append((start_index, signature))
+
+        return matches
+
+    def _find_matches_naive(
+        self, data: bytes, sigs_to_check: List[FileSignature]
+    ) -> List[Tuple[int, FileSignature]]:
+        """
+        Find matches using naive O(n*m) algorithm.
+
+        This is the fallback method when Aho-Corasick is not available.
+
+        Args:
+            data: Bytes to scan
+            sigs_to_check: List of signatures to check
+
+        Returns:
+            List of (offset, FileSignature) tuples
+        """
+        matches: List[Tuple[int, FileSignature]] = []
 
         # Scan through data
         for i in range(len(data)):
