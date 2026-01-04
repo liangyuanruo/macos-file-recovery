@@ -15,9 +15,10 @@ class CarvedFile:
     signature: FileSignature
     offset: int
     size: int
-    data: bytes
+    data: Optional[bytes]  # Now optional - can be None if not yet extracted
     confidence: float
     estimated_path: Optional[str] = None
+    _disk_accessor: Optional[DiskAccessor] = None  # For deferred extraction
 
     @property
     def extension(self) -> str:
@@ -28,6 +29,48 @@ class CarvedFile:
     def mime_type(self) -> str:
         """Get the MIME type."""
         return self.signature.mime_type or "application/octet-stream"
+
+    def extract_full_data(self) -> Optional[bytes]:
+        """
+        Extract full file data if not already loaded.
+
+        This is used for deferred extraction - during scanning we only store
+        metadata and a small sample. This method extracts the full file when needed.
+
+        Returns:
+            Full file data, or None if extraction fails
+        """
+        if self.data is not None:
+            return self.data  # Already extracted
+
+        if self._disk_accessor is None:
+            logger.warning(f"Cannot extract file at offset {self.offset}: no disk accessor")
+            return None
+
+        try:
+            # If signature has footer, search for it to get exact size
+            if self.signature.footer:
+                # Read up to max_size looking for footer
+                max_search = min(10 * 1024 * 1024, self.signature.max_size)
+                search_data = self._disk_accessor.read_chunk(self.offset, max_search)
+
+                footer_pos = self.signature.find_footer(search_data)
+                if footer_pos:
+                    # Footer found - extract up to footer
+                    self.data = search_data[:footer_pos]
+                    self.size = footer_pos  # Update with actual size
+                else:
+                    # No footer found - use max_size
+                    self.data = self._disk_accessor.read_chunk(self.offset, self.signature.max_size)
+                    self.size = len(self.data)
+            else:
+                # No footer - read up to max_size
+                self.data = self._disk_accessor.read_chunk(self.offset, self.size)
+
+            return self.data
+        except Exception as e:
+            logger.error(f"Error extracting file at offset {self.offset}: {e}")
+            return None
 
     def __repr__(self) -> str:
         """String representation."""
@@ -40,11 +83,15 @@ class CarvedFile:
 class FileCarver:
     """Carves files from raw disk data using signature matching."""
 
+    # Size of validation sample to read during scanning (for confidence calculation)
+    VALIDATION_SAMPLE_SIZE = 8192  # 8KB
+
     def __init__(
         self,
         disk_accessor: DiskAccessor,
         signature_db: SignatureDatabase,
         chunk_size: int = 1024 * 1024,  # 1MB default
+        defer_extraction: bool = True,  # NEW: Enable deferred extraction by default
     ):
         """
         Initialize file carver.
@@ -53,10 +100,12 @@ class FileCarver:
             disk_accessor: DiskAccessor for reading disk data
             signature_db: SignatureDatabase with file signatures
             chunk_size: Size of chunks to read at once (bytes)
+            defer_extraction: If True, only extract validation samples during scan
         """
         self.disk = disk_accessor
         self.signature_db = signature_db
         self.chunk_size = chunk_size
+        self.defer_extraction = defer_extraction
         self.carved_files: List[CarvedFile] = []
 
     def carve(
@@ -180,6 +229,9 @@ class FileCarver:
         """
         Extract a single file from disk.
 
+        With deferred extraction, this only reads a small validation sample
+        and records the file location. Full data is extracted later.
+
         Args:
             offset: Absolute offset on disk where file starts
             signature: FileSignature that matched
@@ -190,48 +242,98 @@ class FileCarver:
             CarvedFile object or None if extraction fails
         """
         try:
-            # Try to find footer if signature has one
-            if signature.footer:
-                footer_pos = signature.find_footer(chunk, chunk_offset)
+            # Determine file size (same logic as before, but don't always read full data)
+            file_size = self._determine_file_size(offset, signature, chunk, chunk_offset)
 
-                if footer_pos:
-                    # Footer found in current chunk
-                    file_size = footer_pos - chunk_offset
-                    file_data = chunk[chunk_offset : footer_pos]
-                else:
-                    # Footer not in current chunk, read more data
-                    file_data = self._extract_until_footer(offset, signature)
-                    file_size = len(file_data) if file_data else 0
-
-                    if not file_data:
-                        # Couldn't find footer, use max size
-                        file_data = self._extract_by_max_size(offset, signature)
-                        file_size = len(file_data)
-            else:
-                # No footer, extract by max size
-                file_data = self._extract_by_max_size(offset, signature)
-                file_size = len(file_data)
-
-            if not file_data or file_size == 0:
+            if file_size == 0:
                 return None
 
-            # Calculate confidence score
-            confidence = self._calculate_confidence(file_data, signature)
+            # Now decide whether to extract full data or just validation sample
+            if self.defer_extraction:
+                # OPTIMIZATION: Use data already in chunk for confidence calculation
+                # No additional disk read needed!
+                sample_size = min(self.VALIDATION_SAMPLE_SIZE, file_size)
+                available_in_chunk = len(chunk) - chunk_offset
 
-            # Create CarvedFile object
-            carved_file = CarvedFile(
-                signature=signature,
-                offset=offset,
-                size=file_size,
-                data=file_data,
-                confidence=confidence,
-            )
+                if available_in_chunk >= sample_size:
+                    # We have enough data in the chunk already
+                    validation_sample = chunk[chunk_offset:chunk_offset + sample_size]
+                else:
+                    # Not enough data in chunk, use what we have
+                    validation_sample = chunk[chunk_offset:]
+
+                # Calculate confidence from sample
+                confidence = self._calculate_confidence(validation_sample, signature)
+
+                # Create CarvedFile with deferred extraction
+                carved_file = CarvedFile(
+                    signature=signature,
+                    offset=offset,
+                    size=file_size,
+                    data=None,  # Data not extracted yet!
+                    confidence=confidence,
+                    _disk_accessor=self.disk,  # For later extraction
+                )
+            else:
+                # Legacy mode: Extract full file immediately
+                file_data = self.disk.read_chunk(offset, file_size)
+                confidence = self._calculate_confidence(file_data, signature)
+
+                carved_file = CarvedFile(
+                    signature=signature,
+                    offset=offset,
+                    size=file_size,
+                    data=file_data,
+                    confidence=confidence,
+                )
 
             return carved_file
 
         except Exception as e:
             logger.debug(f"Error extracting file at offset {offset}: {e}")
             return None
+
+    def _determine_file_size(
+        self,
+        offset: int,
+        signature: FileSignature,
+        chunk: bytes,
+        chunk_offset: int,
+    ) -> int:
+        """
+        Determine file size WITHOUT additional disk reads.
+
+        During scanning, we only use data already in the chunk to avoid I/O.
+        The exact size will be determined during extraction if needed.
+
+        Args:
+            offset: Absolute offset on disk where file starts
+            signature: FileSignature that matched
+            chunk: Current chunk of data being processed
+            chunk_offset: Offset within chunk where file starts
+
+        Returns:
+            File size in bytes (may be an estimate using max_size)
+        """
+        try:
+            # Try to find footer if signature has one - but ONLY in current chunk
+            if signature.footer:
+                footer_pos = signature.find_footer(chunk, chunk_offset)
+
+                if footer_pos:
+                    # Footer found in current chunk - we know exact size
+                    return footer_pos - chunk_offset
+                else:
+                    # Footer not in current chunk - use max_size as estimate
+                    # The actual size will be determined during extraction
+                    return signature.max_size
+            else:
+                # No footer defined - use max size
+                return signature.max_size
+
+        except Exception as e:
+            logger.debug(f"Error determining file size at offset {offset}: {e}")
+            return 0
 
     def _extract_until_footer(
         self, offset: int, signature: FileSignature, max_search: int = 10 * 1024 * 1024

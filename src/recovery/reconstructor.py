@@ -38,6 +38,18 @@ class FileReconstructor:
             Path to saved file, or None if save failed
         """
         try:
+            # Extract full data if not yet loaded (deferred extraction)
+            if carved_file.data is None:
+                logger.debug(f"Extracting deferred file at offset {carved_file.offset}")
+                file_data = carved_file.extract_full_data()
+
+                if file_data is None:
+                    logger.error(f"Failed to extract file data at offset {carved_file.offset}")
+                    self.failed_count += 1
+                    return None
+            else:
+                file_data = carved_file.data
+
             # Generate filename if not provided
             if not filename:
                 filename = self._generate_filename(carved_file)
@@ -47,7 +59,7 @@ class FileReconstructor:
 
             # Write file data
             with open(output_path, "wb") as f:
-                f.write(carved_file.data)
+                f.write(file_data)
 
             self.recovered_count += 1
             logger.info(f"Recovered file: {output_path}")
