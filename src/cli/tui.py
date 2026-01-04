@@ -180,7 +180,7 @@ class RecoveryTUI(App):
 
         # Update checkbox in table
         table = self.query_one(DataTable)
-        table.update_cell(event.row_key, "Selected", checkbox)
+        table.update_cell(str(row_index), "Selected", checkbox)
 
         # Update stats
         self._update_stats()
