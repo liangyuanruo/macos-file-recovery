@@ -271,13 +271,17 @@ class DiskAccessor:
         except Exception as e:
             raise IOError(f"Error reading sectors {start_sector}-{start_sector + sector_count}: {e}")
 
-    def read_chunk(self, offset: int, size: int) -> bytes:
+    def read_chunk(self, offset: int, size: int, sector_size: int = 512) -> bytes:
         """
         Read a chunk of data from disk at a specific offset.
+
+        For raw devices, reads must be aligned to sector boundaries.
+        This method handles alignment automatically.
 
         Args:
             offset: Byte offset to read from
             size: Number of bytes to read
+            sector_size: Sector size for alignment (default: 512)
 
         Returns:
             Bytes read from the disk
@@ -290,8 +294,17 @@ class DiskAccessor:
             raise RuntimeError("Disk not opened. Call open_disk() first.")
 
         try:
-            self._file_handle.seek(offset)  # type: ignore
-            return self._file_handle.read(size)  # type: ignore
+            # Calculate aligned offset and size for raw device
+            aligned_offset = (offset // sector_size) * sector_size
+            offset_diff = offset - aligned_offset
+            aligned_size = ((size + offset_diff + sector_size - 1) // sector_size) * sector_size
+
+            # Read aligned data
+            self._file_handle.seek(aligned_offset)  # type: ignore
+            aligned_data = self._file_handle.read(aligned_size)  # type: ignore
+
+            # Return the requested slice
+            return aligned_data[offset_diff:offset_diff + size]
         except Exception as e:
             raise IOError(f"Error reading chunk at offset {offset}: {e}")
 
