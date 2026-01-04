@@ -5,13 +5,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import List, Optional
 
-from typing import TYPE_CHECKING
-
 from src.recovery.carver import CarvedFile
 from src.utils.logger import logger
-
-if TYPE_CHECKING:
-    from src.recovery.carver import FileCarver
 
 
 class FileReconstructor:
@@ -76,10 +71,7 @@ class FileReconstructor:
             return None
 
     def reconstruct_files(
-        self,
-        carved_files: List[CarvedFile],
-        progress_callback: Optional[callable] = None,
-        carver: Optional["FileCarver"] = None,
+        self, carved_files: List[CarvedFile], progress_callback: Optional[callable] = None
     ) -> List[str]:
         """
         Reconstruct multiple files.
@@ -87,24 +79,10 @@ class FileReconstructor:
         Args:
             carved_files: List of CarvedFile objects
             progress_callback: Optional callback function(current, total)
-            carver: Optional FileCarver instance for batch extraction optimization
 
         Returns:
             List of paths to successfully saved files
         """
-        # Use batch extraction if carver is provided and files need extraction
-        files_needing_extraction = [f for f in carved_files if f.data is None]
-        if carver and files_needing_extraction:
-            logger.info(
-                f"Using batch extraction for {len(files_needing_extraction)} file(s) "
-                f"(optimization to reduce disk seeks)"
-            )
-            try:
-                extracted_count = carver.extract_files_batch(carved_files)
-                logger.info(f"Batch extraction complete: {extracted_count} file(s) extracted")
-            except Exception as e:
-                logger.warning(f"Batch extraction failed, falling back to individual extraction: {e}")
-
         saved_paths: List[str] = []
 
         for i, carved_file in enumerate(carved_files):
