@@ -149,7 +149,14 @@ class RecoveryTUI(App):
         table = self.query_one(DataTable)
 
         # Add columns
-        table.add_columns("Selected", "Filename", "Type", "Size", "Confidence", "Offset")
+        table.add_columns(
+            ("Selected", "selected"),
+            ("Filename", "filename"),
+            ("Type", "type"),
+            ("Size", "size"),
+            ("Confidence", "confidence"),
+            ("Offset", "offset"),
+        )
 
         # Add rows
         for i, file in enumerate(self.recovered_files):
@@ -180,7 +187,7 @@ class RecoveryTUI(App):
 
         # Update checkbox in table
         table = self.query_one(DataTable)
-        table.update_cell(str(row_index), "Selected", checkbox)
+        table.update_cell(str(row_index), "selected", checkbox)
 
         # Update stats
         self._update_stats()
