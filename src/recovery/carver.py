@@ -90,7 +90,7 @@ class FileCarver:
         self,
         disk_accessor: DiskAccessor,
         signature_db: SignatureDatabase,
-        chunk_size: int = 1024 * 1024,  # 1MB default
+        chunk_size: int = 16 * 1024 * 1024,  # 16MB default (optimized for sequential I/O)
         defer_extraction: bool = True,  # NEW: Enable deferred extraction by default
     ):
         """
@@ -99,7 +99,10 @@ class FileCarver:
         Args:
             disk_accessor: DiskAccessor for reading disk data
             signature_db: SignatureDatabase with file signatures
-            chunk_size: Size of chunks to read at once (bytes)
+            chunk_size: Size of chunks to read at once (bytes).
+                       Larger chunks reduce disk seeks and improve sequential read
+                       performance. Default 16MB balances I/O efficiency with memory usage.
+                       Can be increased to 32-100MB for systems with ample RAM.
             defer_extraction: If True, only extract validation samples during scan
         """
         self.disk = disk_accessor
@@ -149,10 +152,13 @@ class FileCarver:
         total_bytes = actual_end - start_offset
         logger.info(
             f"Scanning from offset {start_offset} to {actual_end} "
-            f"({total_bytes / (1024**3):.2f} GB)"
+            f"({total_bytes / (1024**3):.2f} GB) with {self.chunk_size / (1024**2):.0f}MB chunks"
         )
 
         # Carve in chunks
+        # Using larger chunks (16MB default) significantly reduces disk seeks
+        # and improves sequential read performance. The overlap ensures we don't
+        # miss signatures that span chunk boundaries.
         current_offset = start_offset
         overlap_size = max(len(sig.header) for sig in signatures) + 1024  # Buffer for headers
 
