@@ -49,18 +49,30 @@ class CarvedFile:
 
         try:
             # If signature has footer, search for it to get exact size
+            # Use smart detection: only search for small/medium files
             if self.signature.footer:
-                # Read up to max_size looking for footer
-                max_search = min(10 * 1024 * 1024, self.signature.max_size)
-                search_data = self._disk_accessor.read_chunk(self.offset, max_search)
+                # Smart footer detection: only search if file is reasonably sized
+                # Large files (videos, archives > 50MB) skip footer search
+                # to avoid reading gigabytes of data unnecessarily
+                FOOTER_SEARCH_THRESHOLD = 50 * 1024 * 1024  # 50MB
+                
+                if self.signature.max_size <= FOOTER_SEARCH_THRESHOLD:
+                    # Small/medium file - worth searching for footer
+                    max_search = min(10 * 1024 * 1024, self.signature.max_size)
+                    search_data = self._disk_accessor.read_chunk(self.offset, max_search)
 
-                footer_pos = self.signature.find_footer(search_data)
-                if footer_pos:
-                    # Footer found - extract up to footer
-                    self.data = search_data[:footer_pos]
-                    self.size = footer_pos  # Update with actual size
+                    footer_pos = self.signature.find_footer(search_data)
+                    if footer_pos:
+                        # Footer found - extract up to footer
+                        self.data = search_data[:footer_pos]
+                        self.size = footer_pos  # Update with actual size
+                    else:
+                        # No footer found - read up to max_size
+                        self.data = self._disk_accessor.read_chunk(self.offset, self.signature.max_size)
+                        self.size = len(self.data)
                 else:
-                    # No footer found - use max_size
+                    # Large file - skip footer search, just read up to max_size
+                    # This avoids reading potentially gigabytes of data
                     self.data = self._disk_accessor.read_chunk(self.offset, self.signature.max_size)
                     self.size = len(self.data)
             else:
@@ -90,7 +102,7 @@ class FileCarver:
         self,
         disk_accessor: DiskAccessor,
         signature_db: SignatureDatabase,
-        chunk_size: int = 16 * 1024 * 1024,  # 16MB default (optimized for sequential I/O)
+        chunk_size: int = 1024 * 1024,  # 1MB default
         defer_extraction: bool = True,  # NEW: Enable deferred extraction by default
     ):
         """
@@ -99,10 +111,7 @@ class FileCarver:
         Args:
             disk_accessor: DiskAccessor for reading disk data
             signature_db: SignatureDatabase with file signatures
-            chunk_size: Size of chunks to read at once (bytes).
-                       Larger chunks reduce disk seeks and improve sequential read
-                       performance. Default 16MB balances I/O efficiency with memory usage.
-                       Can be increased to 32-100MB for systems with ample RAM.
+            chunk_size: Size of chunks to read at once (bytes)
             defer_extraction: If True, only extract validation samples during scan
         """
         self.disk = disk_accessor
@@ -152,13 +161,10 @@ class FileCarver:
         total_bytes = actual_end - start_offset
         logger.info(
             f"Scanning from offset {start_offset} to {actual_end} "
-            f"({total_bytes / (1024**3):.2f} GB) with {self.chunk_size / (1024**2):.0f}MB chunks"
+            f"({total_bytes / (1024**3):.2f} GB)"
         )
 
         # Carve in chunks
-        # Using larger chunks (16MB default) significantly reduces disk seeks
-        # and improves sequential read performance. The overlap ensures we don't
-        # miss signatures that span chunk boundaries.
         current_offset = start_offset
         overlap_size = max(len(sig.header) for sig in signatures) + 1024  # Buffer for headers
 
@@ -307,10 +313,11 @@ class FileCarver:
         chunk_offset: int,
     ) -> int:
         """
-        Determine file size WITHOUT additional disk reads.
+        Determine file size with smart footer detection.
 
-        During scanning, we only use data already in the chunk to avoid I/O.
-        The exact size will be determined during extraction if needed.
+        During scanning, we prioritize using data already in the chunk to avoid I/O.
+        For small files, we may search beyond the chunk if footer is likely nearby.
+        For large files, we skip footer search and use max_size.
 
         Args:
             offset: Absolute offset on disk where file starts
@@ -322,17 +329,35 @@ class FileCarver:
             File size in bytes (may be an estimate using max_size)
         """
         try:
-            # Try to find footer if signature has one - but ONLY in current chunk
+            # Try to find footer if signature has one - first check current chunk
             if signature.footer:
                 footer_pos = signature.find_footer(chunk, chunk_offset)
 
                 if footer_pos:
                     # Footer found in current chunk - we know exact size
                     return footer_pos - chunk_offset
-                else:
-                    # Footer not in current chunk - use max_size as estimate
-                    # The actual size will be determined during extraction
-                    return signature.max_size
+                
+                # Footer not in current chunk - decide if it's worth searching
+                # Only search for small/medium files that likely span at most 2 chunks
+                # Large files (videos, archives) will use max_size anyway
+                max_reasonable_search = self.chunk_size * 2  # 2 chunks worth
+                
+                if signature.max_size <= max_reasonable_search:
+                    # File is small enough - footer is likely in next chunk
+                    # Search for it to get exact size
+                    max_search = min(10 * 1024 * 1024, signature.max_size)
+                    try:
+                        search_data = self.disk.read_chunk(offset, max_search)
+                        footer_pos = signature.find_footer(search_data)
+                        if footer_pos:
+                            return footer_pos
+                    except Exception:
+                        # If read fails, fall through to max_size
+                        pass
+                
+                # Footer not found or file too large - use max_size as estimate
+                # The actual size will be determined during extraction if needed
+                return signature.max_size
             else:
                 # No footer defined - use max size
                 return signature.max_size

@@ -105,13 +105,11 @@ class Scanner:
         if not self.disk_accessor:
             return []
 
-        # Create file carver with optimized chunk size for deep scan
-        # 16MB chunks provide excellent sequential I/O performance while
-        # keeping memory usage reasonable
+        # Create file carver
         carver = FileCarver(
             disk_accessor=self.disk_accessor,
             signature_db=self.signature_db,
-            chunk_size=16 * 1024 * 1024,  # 16MB chunks (optimized for sequential I/O)
+            chunk_size=1024 * 1024,  # 1MB chunks
         )
 
         # Carve files from disk
@@ -156,12 +154,10 @@ class Scanner:
             return []
 
         # Create file carver with smaller scan window
-        # 4MB chunks for quick scan - smaller than deep scan since we're
-        # only scanning a limited region (10GB)
         carver = FileCarver(
             disk_accessor=self.disk_accessor,
             signature_db=self.signature_db,
-            chunk_size=4 * 1024 * 1024,  # 4MB chunks (smaller for quick scan)
+            chunk_size=512 * 1024,  # 512KB chunks (smaller for quick scan)
         )
 
         # Scan first 10GB only for quick scan
