@@ -49,30 +49,18 @@ class CarvedFile:
 
         try:
             # If signature has footer, search for it to get exact size
-            # Use smart detection: only search for small/medium files
             if self.signature.footer:
-                # Smart footer detection: only search if file is reasonably sized
-                # Large files (videos, archives > 50MB) skip footer search
-                # to avoid reading gigabytes of data unnecessarily
-                FOOTER_SEARCH_THRESHOLD = 50 * 1024 * 1024  # 50MB
-                
-                if self.signature.max_size <= FOOTER_SEARCH_THRESHOLD:
-                    # Small/medium file - worth searching for footer
-                    max_search = min(10 * 1024 * 1024, self.signature.max_size)
-                    search_data = self._disk_accessor.read_chunk(self.offset, max_search)
+                # Read up to max_size looking for footer
+                max_search = min(10 * 1024 * 1024, self.signature.max_size)
+                search_data = self._disk_accessor.read_chunk(self.offset, max_search)
 
-                    footer_pos = self.signature.find_footer(search_data)
-                    if footer_pos:
-                        # Footer found - extract up to footer
-                        self.data = search_data[:footer_pos]
-                        self.size = footer_pos  # Update with actual size
-                    else:
-                        # No footer found - read up to max_size
-                        self.data = self._disk_accessor.read_chunk(self.offset, self.signature.max_size)
-                        self.size = len(self.data)
+                footer_pos = self.signature.find_footer(search_data)
+                if footer_pos:
+                    # Footer found - extract up to footer
+                    self.data = search_data[:footer_pos]
+                    self.size = footer_pos  # Update with actual size
                 else:
-                    # Large file - skip footer search, just read up to max_size
-                    # This avoids reading potentially gigabytes of data
+                    # No footer found - use max_size
                     self.data = self._disk_accessor.read_chunk(self.offset, self.signature.max_size)
                     self.size = len(self.data)
             else:
@@ -313,11 +301,10 @@ class FileCarver:
         chunk_offset: int,
     ) -> int:
         """
-        Determine file size with smart footer detection.
+        Determine file size WITHOUT additional disk reads.
 
-        During scanning, we prioritize using data already in the chunk to avoid I/O.
-        For small files, we may search beyond the chunk if footer is likely nearby.
-        For large files, we skip footer search and use max_size.
+        During scanning, we only use data already in the chunk to avoid I/O.
+        The exact size will be determined during extraction if needed.
 
         Args:
             offset: Absolute offset on disk where file starts
@@ -329,35 +316,17 @@ class FileCarver:
             File size in bytes (may be an estimate using max_size)
         """
         try:
-            # Try to find footer if signature has one - first check current chunk
+            # Try to find footer if signature has one - but ONLY in current chunk
             if signature.footer:
                 footer_pos = signature.find_footer(chunk, chunk_offset)
 
                 if footer_pos:
                     # Footer found in current chunk - we know exact size
                     return footer_pos - chunk_offset
-                
-                # Footer not in current chunk - decide if it's worth searching
-                # Only search for small/medium files that likely span at most 2 chunks
-                # Large files (videos, archives) will use max_size anyway
-                max_reasonable_search = self.chunk_size * 2  # 2 chunks worth
-                
-                if signature.max_size <= max_reasonable_search:
-                    # File is small enough - footer is likely in next chunk
-                    # Search for it to get exact size
-                    max_search = min(10 * 1024 * 1024, signature.max_size)
-                    try:
-                        search_data = self.disk.read_chunk(offset, max_search)
-                        footer_pos = signature.find_footer(search_data)
-                        if footer_pos:
-                            return footer_pos
-                    except Exception:
-                        # If read fails, fall through to max_size
-                        pass
-                
-                # Footer not found or file too large - use max_size as estimate
-                # The actual size will be determined during extraction if needed
-                return signature.max_size
+                else:
+                    # Footer not in current chunk - use max_size as estimate
+                    # The actual size will be determined during extraction
+                    return signature.max_size
             else:
                 # No footer defined - use max size
                 return signature.max_size
@@ -466,3 +435,242 @@ class FileCarver:
             List of CarvedFile objects
         """
         return self.carved_files
+
+    def extract_files_batch(
+        self,
+        carved_files: Optional[List[CarvedFile]] = None,
+        max_batch_size: int = 16 * 1024 * 1024,  # 16MB default batch size
+        max_gap: int = 1024 * 1024,  # 1MB max gap between files to include in same batch
+    ) -> int:
+        """
+        Extract multiple files efficiently by batching reads.
+
+        Groups files by proximity and reads them in batches to minimize disk seeks.
+        This is much faster than extracting files one-by-one.
+
+        Args:
+            carved_files: List of CarvedFile objects to extract. If None, uses
+                         self.carved_files from last carving operation.
+            max_batch_size: Maximum size of a single batch read (default: 16MB)
+            max_gap: Maximum gap between files to include in same batch (default: 1MB)
+
+        Returns:
+            Number of files successfully extracted
+        """
+        files_to_extract = carved_files if carved_files is not None else self.carved_files
+
+        if not files_to_extract:
+            logger.info("No files to extract")
+            return 0
+
+        # Filter to only files that need extraction (data is None)
+        files_needing_extraction = [f for f in files_to_extract if f.data is None]
+        if not files_needing_extraction:
+            logger.info("All files already extracted")
+            return len(files_to_extract)
+
+        logger.info(f"Batch extracting {len(files_needing_extraction)} file(s)")
+
+        # Sort by offset for sequential access
+        sorted_files = sorted(files_needing_extraction, key=lambda f: f.offset)
+
+        # Group files into batches
+        batches = self._group_files_into_batches(sorted_files, max_batch_size, max_gap)
+
+        logger.info(f"Grouped {len(files_needing_extraction)} files into {len(batches)} batch(es)")
+
+        # Extract each batch
+        extracted_count = 0
+        for batch_idx, batch in enumerate(batches):
+            try:
+                batch_extracted = self._extract_batch(batch)
+                extracted_count += batch_extracted
+
+                if (batch_idx + 1) % 10 == 0 or batch_idx == len(batches) - 1:
+                    logger.info(
+                        f"Batch extraction progress: {batch_idx + 1}/{len(batches)} "
+                        f"batches, {extracted_count}/{len(files_needing_extraction)} files"
+                    )
+            except Exception as e:
+                logger.error(f"Error extracting batch {batch_idx + 1}: {e}")
+                # Continue with next batch
+                continue
+
+        logger.info(f"Batch extraction complete: {extracted_count}/{len(files_needing_extraction)} files extracted")
+        return extracted_count
+
+    def _group_files_into_batches(
+        self,
+        sorted_files: List[CarvedFile],
+        max_batch_size: int,
+        max_gap: int,
+    ) -> List[List[CarvedFile]]:
+        """
+        Group files into batches based on proximity and size constraints.
+
+        Args:
+            sorted_files: Files sorted by offset
+            max_batch_size: Maximum size of a single batch
+            max_gap: Maximum gap between files to include in same batch
+
+        Returns:
+            List of batches, where each batch is a list of CarvedFile objects
+        """
+        if not sorted_files:
+            return []
+
+        batches: List[List[CarvedFile]] = []
+        current_batch: List[CarvedFile] = [sorted_files[0]]
+        current_batch_start = sorted_files[0].offset
+        current_batch_end = sorted_files[0].offset + sorted_files[0].size
+
+        for file in sorted_files[1:]:
+            file_start = file.offset
+            file_end = file.offset + file.size
+
+            # Calculate gap from previous file
+            gap = file_start - current_batch_end
+
+            # Calculate new batch size if we add this file
+            new_batch_start = min(current_batch_start, file_start)
+            new_batch_end = max(current_batch_end, file_end)
+            new_batch_size = new_batch_end - new_batch_start
+
+            # Decide if file should be added to current batch
+            if gap <= max_gap and new_batch_size <= max_batch_size:
+                # Add to current batch
+                current_batch.append(file)
+                current_batch_start = new_batch_start
+                current_batch_end = new_batch_end
+            else:
+                # Start new batch
+                batches.append(current_batch)
+                current_batch = [file]
+                current_batch_start = file_start
+                current_batch_end = file_end
+
+        # Add final batch
+        if current_batch:
+            batches.append(current_batch)
+
+        return batches
+
+    def _extract_batch(self, batch: List[CarvedFile]) -> int:
+        """
+        Extract all files in a batch with minimal disk I/O.
+
+        Reads the entire batch region once, then extracts individual files
+        from the in-memory data.
+
+        Args:
+            batch: List of CarvedFile objects in the batch (must be sorted by offset)
+
+        Returns:
+            Number of files successfully extracted
+        """
+        if not batch:
+            return 0
+
+        # Calculate batch region
+        batch_start = min(f.offset for f in batch)
+        batch_end = max(f.offset + f.size for f in batch)
+        batch_size = batch_end - batch_start
+
+        # Handle files with footers that might extend beyond estimated size
+        # For files with footers, we may need to read more to find the footer
+        max_footer_search = 10 * 1024 * 1024  # 10MB max footer search
+        files_with_footers = [f for f in batch if f.signature.footer]
+
+        if files_with_footers:
+            # Extend batch end to accommodate footer searches
+            for file in files_with_footers:
+                file_estimated_end = file.offset + file.size
+                file_max_end = file.offset + min(max_footer_search, file.signature.max_size)
+                batch_end = max(batch_end, file_max_end)
+
+            batch_size = batch_end - batch_start
+
+        try:
+            # Read entire batch region in one operation
+            logger.debug(
+                f"Reading batch region: offset={batch_start}, size={batch_size} "
+                f"({batch_size / (1024**2):.2f} MB) for {len(batch)} file(s)"
+            )
+            batch_data = self.disk.read_chunk(batch_start, batch_size)
+
+            # Extract each file from the batch data
+            extracted_count = 0
+            for file in batch:
+                try:
+                    file_offset_in_batch = file.offset - batch_start
+
+                    # Handle files with footers
+                    if file.signature.footer:
+                        # Search for footer in the batch data
+                        footer_pos = file.signature.find_footer(batch_data, file_offset_in_batch)
+
+                        if footer_pos:
+                            # Footer found - extract up to footer
+                            file_size = footer_pos - file_offset_in_batch
+                            file.data = batch_data[file_offset_in_batch:footer_pos]
+                            file.size = file_size
+                        else:
+                            # Footer not found in batch - might be beyond batch
+                            # Use estimated size (will be less accurate but avoids extra read)
+                            estimated_size = min(
+                                file.size,
+                                len(batch_data) - file_offset_in_batch
+                            )
+                            file.data = batch_data[
+                                file_offset_in_batch:file_offset_in_batch + estimated_size
+                            ]
+                            # Note: size might not be exact, but we avoid another disk read
+                            logger.debug(
+                                f"Footer not found for file at {file.offset}, "
+                                f"using estimated size {len(file.data)}"
+                            )
+                    else:
+                        # No footer - extract up to estimated size
+                        file_size = min(file.size, len(batch_data) - file_offset_in_batch)
+                        file.data = batch_data[file_offset_in_batch:file_offset_in_batch + file_size]
+
+                    if file.data:
+                        extracted_count += 1
+                        logger.debug(
+                            f"Extracted file at offset {file.offset}: "
+                            f"{len(file.data)} bytes ({file.extension})"
+                        )
+
+                except Exception as e:
+                    logger.warning(f"Error extracting file at offset {file.offset} from batch: {e}")
+                    # Continue with next file
+                    continue
+
+            return extracted_count
+
+        except Exception as e:
+            logger.error(f"Error reading batch region at offset {batch_start}: {e}")
+            # Fallback: extract files individually
+            logger.info("Falling back to individual file extraction for this batch")
+            return self._extract_batch_fallback(batch)
+
+    def _extract_batch_fallback(self, batch: List[CarvedFile]) -> int:
+        """
+        Fallback method to extract files individually if batch extraction fails.
+
+        Args:
+            batch: List of CarvedFile objects to extract
+
+        Returns:
+            Number of files successfully extracted
+        """
+        extracted_count = 0
+        for file in batch:
+            try:
+                if file.extract_full_data():
+                    extracted_count += 1
+            except Exception as e:
+                logger.warning(f"Error extracting file at offset {file.offset}: {e}")
+                continue
+
+        return extracted_count
