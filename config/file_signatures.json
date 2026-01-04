@@ -1,0 +1,297 @@
+{
+  "jpeg": {
+    "extensions": ["jpg", "jpeg"],
+    "mime_type": "image/jpeg",
+    "header": "FFD8FF",
+    "footer": "FFD9",
+    "description": "JPEG image",
+    "max_size": 20971520
+  },
+  "png": {
+    "extensions": ["png"],
+    "mime_type": "image/png",
+    "header": "89504E47",
+    "footer": "49454E44AE426082",
+    "description": "PNG image",
+    "max_size": 20971520
+  },
+  "gif": {
+    "extensions": ["gif"],
+    "mime_type": "image/gif",
+    "header": "474946383961",
+    "footer": "003B",
+    "description": "GIF image (89a)",
+    "max_size": 10485760
+  },
+  "gif_87a": {
+    "extensions": ["gif"],
+    "mime_type": "image/gif",
+    "header": "474946383761",
+    "description": "GIF image (87a)",
+    "max_size": 10485760
+  },
+  "pdf": {
+    "extensions": ["pdf"],
+    "mime_type": "application/pdf",
+    "header": "25504446",
+    "footer": "0A2525454F46",
+    "description": "PDF document",
+    "max_size": 104857600
+  },
+  "pdf_alt": {
+    "extensions": ["pdf"],
+    "mime_type": "application/pdf",
+    "header": "25504446",
+    "footer": "0D0A2525454F46",
+    "description": "PDF document (alt footer)",
+    "max_size": 104857600
+  },
+  "zip": {
+    "extensions": ["zip"],
+    "mime_type": "application/zip",
+    "header": "504B0304",
+    "footer": "504B0506",
+    "description": "ZIP archive",
+    "max_size": 1073741824
+  },
+  "docx": {
+    "extensions": ["docx"],
+    "mime_type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "header": "504B0304",
+    "description": "Microsoft Word document (ZIP-based)",
+    "max_size": 104857600
+  },
+  "xlsx": {
+    "extensions": ["xlsx"],
+    "mime_type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "header": "504B0304",
+    "description": "Microsoft Excel spreadsheet (ZIP-based)",
+    "max_size": 104857600
+  },
+  "pptx": {
+    "extensions": ["pptx"],
+    "mime_type": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+    "header": "504B0304",
+    "description": "Microsoft PowerPoint presentation (ZIP-based)",
+    "max_size": 104857600
+  },
+  "mp4": {
+    "extensions": ["mp4", "m4v"],
+    "mime_type": "video/mp4",
+    "header": "667479706D70",
+    "offset": 4,
+    "description": "MP4 video",
+    "max_size": 2147483648
+  },
+  "mov": {
+    "extensions": ["mov"],
+    "mime_type": "video/quicktime",
+    "header": "6674797071742020",
+    "offset": 4,
+    "description": "QuickTime MOV video",
+    "max_size": 2147483648
+  },
+  "avi": {
+    "extensions": ["avi"],
+    "mime_type": "video/x-msvideo",
+    "header": "52494646",
+    "secondary_header": "41564920",
+    "secondary_offset": 8,
+    "description": "AVI video",
+    "max_size": 2147483648
+  },
+  "mkv": {
+    "extensions": ["mkv"],
+    "mime_type": "video/x-matroska",
+    "header": "1A45DFA3",
+    "description": "Matroska video",
+    "max_size": 2147483648
+  },
+  "mp3": {
+    "extensions": ["mp3"],
+    "mime_type": "audio/mpeg",
+    "header": "FFFB",
+    "description": "MP3 audio",
+    "max_size": 52428800
+  },
+  "mp3_id3": {
+    "extensions": ["mp3"],
+    "mime_type": "audio/mpeg",
+    "header": "494433",
+    "description": "MP3 audio with ID3v2 tag",
+    "max_size": 52428800
+  },
+  "wav": {
+    "extensions": ["wav"],
+    "mime_type": "audio/wav",
+    "header": "52494646",
+    "secondary_header": "57415645",
+    "secondary_offset": 8,
+    "description": "WAV audio",
+    "max_size": 104857600
+  },
+  "flac": {
+    "extensions": ["flac"],
+    "mime_type": "audio/flac",
+    "header": "664C6143",
+    "description": "FLAC audio",
+    "max_size": 104857600
+  },
+  "rar": {
+    "extensions": ["rar"],
+    "mime_type": "application/x-rar-compressed",
+    "header": "526172211A07",
+    "description": "RAR archive (v4)",
+    "max_size": 1073741824
+  },
+  "rar5": {
+    "extensions": ["rar"],
+    "mime_type": "application/x-rar-compressed",
+    "header": "526172211A070100",
+    "description": "RAR archive (v5)",
+    "max_size": 1073741824
+  },
+  "7z": {
+    "extensions": ["7z"],
+    "mime_type": "application/x-7z-compressed",
+    "header": "377ABCAF271C",
+    "description": "7-Zip archive",
+    "max_size": 1073741824
+  },
+  "gz": {
+    "extensions": ["gz"],
+    "mime_type": "application/gzip",
+    "header": "1F8B",
+    "description": "GZIP compressed file",
+    "max_size": 1073741824
+  },
+  "bz2": {
+    "extensions": ["bz2"],
+    "mime_type": "application/x-bzip2",
+    "header": "425A68",
+    "description": "BZIP2 compressed file",
+    "max_size": 1073741824
+  },
+  "tar": {
+    "extensions": ["tar"],
+    "mime_type": "application/x-tar",
+    "header": "7573746172",
+    "offset": 257,
+    "description": "TAR archive",
+    "max_size": 1073741824
+  },
+  "tiff_le": {
+    "extensions": ["tif", "tiff"],
+    "mime_type": "image/tiff",
+    "header": "49492A00",
+    "description": "TIFF image (little-endian)",
+    "max_size": 52428800
+  },
+  "tiff_be": {
+    "extensions": ["tif", "tiff"],
+    "mime_type": "image/tiff",
+    "header": "4D4D002A",
+    "description": "TIFF image (big-endian)",
+    "max_size": 52428800
+  },
+  "bmp": {
+    "extensions": ["bmp"],
+    "mime_type": "image/bmp",
+    "header": "424D",
+    "description": "BMP image",
+    "max_size": 20971520
+  },
+  "ico": {
+    "extensions": ["ico"],
+    "mime_type": "image/x-icon",
+    "header": "00000100",
+    "description": "Icon file",
+    "max_size": 1048576
+  },
+  "psd": {
+    "extensions": ["psd"],
+    "mime_type": "image/vnd.adobe.photoshop",
+    "header": "38425053",
+    "description": "Adobe Photoshop document",
+    "max_size": 104857600
+  },
+  "cr2": {
+    "extensions": ["cr2"],
+    "mime_type": "image/x-canon-cr2",
+    "header": "49492A00",
+    "secondary_header": "43523200",
+    "secondary_offset": 8,
+    "description": "Canon RAW image (CR2)",
+    "max_size": 52428800
+  },
+  "nef": {
+    "extensions": ["nef"],
+    "mime_type": "image/x-nikon-nef",
+    "header": "4D4D002A",
+    "description": "Nikon RAW image (NEF)",
+    "max_size": 52428800
+  },
+  "dmg": {
+    "extensions": ["dmg"],
+    "mime_type": "application/x-apple-diskimage",
+    "header": "7801730D626260",
+    "description": "Apple Disk Image",
+    "max_size": 2147483648
+  },
+  "sqlite": {
+    "extensions": ["db", "sqlite", "sqlite3"],
+    "mime_type": "application/x-sqlite3",
+    "header": "53514C69746520666F726D6174203300",
+    "description": "SQLite database",
+    "max_size": 1073741824
+  },
+  "plist_binary": {
+    "extensions": ["plist"],
+    "mime_type": "application/x-plist",
+    "header": "62706C697374",
+    "description": "Binary property list",
+    "max_size": 10485760
+  },
+  "rtf": {
+    "extensions": ["rtf"],
+    "mime_type": "text/rtf",
+    "header": "7B5C72746631",
+    "description": "Rich Text Format",
+    "max_size": 10485760
+  },
+  "class": {
+    "extensions": ["class"],
+    "mime_type": "application/java-vm",
+    "header": "CAFEBABE",
+    "description": "Java class file",
+    "max_size": 10485760
+  },
+  "exe": {
+    "extensions": ["exe", "dll"],
+    "mime_type": "application/x-msdownload",
+    "header": "4D5A",
+    "description": "Windows executable",
+    "max_size": 104857600
+  },
+  "elf": {
+    "extensions": [""],
+    "mime_type": "application/x-executable",
+    "header": "7F454C46",
+    "description": "ELF executable",
+    "max_size": 104857600
+  },
+  "macho_32": {
+    "extensions": [""],
+    "mime_type": "application/x-mach-binary",
+    "header": "FEEDFACE",
+    "description": "Mach-O binary (32-bit)",
+    "max_size": 104857600
+  },
+  "macho_64": {
+    "extensions": [""],
+    "mime_type": "application/x-mach-binary",
+    "header": "FEEDFACF",
+    "description": "Mach-O binary (64-bit)",
+    "max_size": 104857600
+  }
+}

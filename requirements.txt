@@ -1,0 +1,8 @@
+textual>=0.47.0
+rich>=13.7.0
+pytsk3>=20231007
+pyobjc-framework-DiskArbitration>=10.1
+click>=8.1.7
+psutil>=5.9.8
+python-magic>=0.4.27
+pyyaml>=6.0.1
