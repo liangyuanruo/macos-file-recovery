@@ -170,6 +170,23 @@ By default, the tool launches an interactive TUI after scanning:
 
 ## Important Limitations
 
+### FileVault Encryption (CRITICAL)
+
+- **This tool CANNOT work on FileVault-encrypted volumes**
+- Modern Macs have FileVault enabled by default on the boot drive
+- Raw disk access to encrypted volumes only reads encrypted data (unreadable)
+- **Disabling FileVault is NOT recommended for recovery:**
+  - Decryption takes hours, during which TRIM may erase deleted files
+  - On SSDs, TRIM typically runs within seconds/minutes of deletion
+  - By the time decryption completes, deleted files are usually gone
+  - Disabling FileVault is a significant security risk
+- **RECOMMENDED**: Use this tool ONLY on:
+  - External USB drives (unencrypted)
+  - SD cards and memory cards
+  - Disk images created without encryption
+  - Secondary volumes that were never encrypted
+- **For FileVault-encrypted drives**: Use commercial tools like Disk Drill that work at the filesystem layer instead of raw disk level
+
 ### TRIM on SSDs (CRITICAL)
 
 - Modern Macs have **TRIM enabled by default** on SSDs

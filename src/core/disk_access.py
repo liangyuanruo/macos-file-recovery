@@ -115,6 +115,47 @@ class DiskAccessor:
                     key, value = line.split(":", 1)
                     info_dict[key.strip()] = value.strip()
 
+            # Check for FileVault encryption
+            filevault = info_dict.get("FileVault", "No").lower().strip()
+            if filevault == "yes":
+                logger.error(
+                    f"\n{'=' * 70}\n"
+                    "FILEVAULT ENCRYPTION DETECTED - CANNOT SCAN\n"
+                    f"{'=' * 70}\n"
+                    "This volume is encrypted with FileVault. Raw disk access to encrypted\n"
+                    "volumes is not supported, as the tool would only read encrypted data.\n\n"
+                    "This tool is designed for UNENCRYPTED volumes only:\n"
+                    "  • External USB drives (without encryption)\n"
+                    "  • SD cards and memory cards\n"
+                    "  • Unencrypted disk images\n"
+                    "  • Secondary volumes that were never encrypted\n\n"
+                    "NOTE: Disabling FileVault is NOT recommended for recovery, because:\n"
+                    "  • Decryption takes hours, during which TRIM may erase deleted files\n"
+                    "  • On SSDs, deleted data is typically TRIMmed within seconds/minutes\n"
+                    "  • Disabling FileVault creates significant security risks\n\n"
+                    "For FileVault-encrypted volumes, use commercial tools (like Disk Drill)\n"
+                    "that work at the filesystem layer instead of raw disk level.\n"
+                    f"{'=' * 70}"
+                )
+                return None
+
+            # Check if volume is sealed (read-only system snapshot)
+            sealed = info_dict.get("Sealed", "No").lower().strip()
+            readonly = "yes" in info_dict.get("Volume Read-Only", "No").lower()
+
+            if sealed == "yes" or (readonly and "snapshot" in self.disk_path.lower()):
+                logger.error(
+                    f"\n{'=' * 70}\n"
+                    "SEALED SYSTEM VOLUME DETECTED\n"
+                    f"{'=' * 70}\n"
+                    "This is a sealed macOS system snapshot that cannot be scanned.\n"
+                    "System files are on the read-only system volume.\n\n"
+                    "User data is stored on the separate Data volume.\n"
+                    "The tool should automatically use the Data volume for user paths.\n"
+                    f"{'=' * 70}"
+                )
+                return None
+
             # Extract relevant information
             filesystem = info_dict.get("Type (Bundle)", info_dict.get("File System Personality", "Unknown"))
             volume_name = info_dict.get("Volume Name", "Unnamed")
@@ -180,7 +221,8 @@ class DiskAccessor:
         except PermissionError:
             logger.error(
                 f"Permission denied accessing {raw_device}. "
-                "Ensure Full Disk Access is granted."
+                "Raw disk access requires root privileges. "
+                "Try running with: sudo macos-recovery ..."
             )
             return False
         except Exception as e:
@@ -328,7 +370,26 @@ def get_disk_from_path(path: str) -> Optional[Tuple[str, str]]:
         # Resolve to absolute path
         abs_path = Path(path).expanduser().resolve()
 
-        # Find the partition containing this path
+        # On modern macOS, use df to get the actual device for the path
+        # This correctly handles firmlinks (e.g., /Users -> /System/Volumes/Data/Users)
+        result = subprocess.run(
+            ["df", str(abs_path)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+        if result.returncode == 0:
+            lines = result.stdout.strip().split("\n")
+            if len(lines) >= 2:
+                # Parse df output: Filesystem 512-blocks Used Available Capacity ... Mounted on
+                parts = lines[1].split()
+                if len(parts) >= 9:
+                    device = parts[0]
+                    mount_point = parts[-1]  # Last column is mount point
+                    return (device, mount_point)
+
+        # Fallback to psutil method
         partitions = psutil.disk_partitions(all=True)
 
         # Sort by mount point length (longest first) to get most specific mount

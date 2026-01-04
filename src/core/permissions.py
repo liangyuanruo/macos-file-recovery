@@ -151,11 +151,17 @@ def require_permissions() -> bool:
     Returns:
         True if all required permissions are available, False otherwise
     """
-    fda, _ = check_permissions()
+    fda, admin = check_permissions()
 
     if not fda:
         logger.error("Full Disk Access is required to run this tool.")
         print_permission_instructions()
         return False
+
+    if not admin:
+        logger.warning(
+            "Not running as root. Raw disk scanning requires sudo. "
+            "Consider running: sudo macos-recovery scan ..."
+        )
 
     return True

@@ -278,11 +278,37 @@ import pdb; pdb.set_trace()
 
 ## Known Limitations
 
-1. **APFS Encryption**: Cannot recover from encrypted volumes without password
-2. **File Fragmentation**: Assumes contiguous storage, fragmented files may fail
-3. **TRIM**: SSD TRIM permanently erases data, limiting recovery
-4. **Metadata Recovery**: Current "quick mode" is limited; full pytsk3 integration needed for proper metadata-based recovery
-5. **Large Files**: Very large files (>2GB) may be slow to extract
+1. **FileVault Encryption (CRITICAL)**: Cannot scan FileVault-encrypted volumes
+   - Raw disk access bypasses the decryption layer, reading encrypted gibberish
+   - Detection added in `DiskAccessor._get_disk_info()` to check FileVault status and abort with clear error message
+   - Users must disable FileVault temporarily or use external unencrypted drives
+   - Most modern Macs have FileVault enabled by default on the boot drive
+   - Checked via `diskutil info` parsing the "FileVault: Yes/No" field
+
+2. **APFS Sealed System Volumes**: Cannot scan sealed system snapshots
+   - macOS uses Signed System Volume (SSV) with read-only sealed snapshots (e.g., `/dev/disk3s1s1`)
+   - Detection added in `_get_disk_info()` to identify sealed volumes via "Sealed: Yes" or snapshot device names
+   - `get_disk_from_path()` improved to use `df` command which properly resolves firmlinks
+   - Correctly maps user paths like `/Users/...` to the Data volume (`/dev/diskXs5`) not the system snapshot
+   - Previous implementation used `psutil.disk_partitions()` which incorrectly returned the root mount `/` pointing to the sealed snapshot
+
+3. **Root Privileges**: Raw disk access requires `sudo` even with Full Disk Access granted
+   - Opening `/dev/rdisk*` devices requires effective UID 0 (root)
+   - Updated error messages to clearly state "requires root privileges" instead of just "Full Disk Access"
+   - Added upfront warning in `require_permissions()` when not running as root
+
+4. **TRIM**: SSD TRIM permanently erases data, limiting recovery
+   - Modern SSDs have TRIM enabled by default
+   - Once TRIM runs, deleted data is zeroed out at the hardware level
+   - Checked via `diskutil info` parsing "TRIM Support: Yes/No"
+
+5. **File Fragmentation**: Assumes contiguous storage, fragmented files may fail
+   - File carving expects files stored in sequential blocks
+   - Fragmented files may result in partial or corrupted recovery
+
+6. **Metadata Recovery**: Current "quick mode" is limited; full pytsk3 integration needed for proper metadata-based recovery
+
+7. **Large Files**: Very large files (>2GB) may be slow to extract
 
 ## Code Style
 
